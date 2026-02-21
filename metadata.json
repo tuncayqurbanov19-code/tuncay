@@ -1,0 +1,7 @@
+{
+  "name": "ıdmancım.az",
+  "description": "Təbiət odaklı fitness, yürüş və sağlamlıq platforması. Hərəkətlərinizi izləyin, heyvan simvolları ilə inkişaf edin və təbiət turlarına qatılın.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}
