@@ -6,8 +6,27 @@ import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import multer from "multer";
 import fs from "fs";
+import admin from "firebase-admin";
 
 dotenv.config();
+
+// Initialize Firebase Admin if credentials are provided
+let firestore: admin.firestore.Firestore | null = null;
+if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY) {
+  try {
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId: process.env.FIREBASE_PROJECT_ID,
+        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+        privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+      }),
+    });
+    firestore = admin.firestore();
+    console.log("Firebase initialized successfully");
+  } catch (error) {
+    console.error("Firebase initialization failed:", error);
+  }
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -125,6 +144,21 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY(user_id) REFERENCES users(id)
   );
+
+  CREATE TABLE IF NOT EXISTS promo_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE,
+    discount_percent INTEGER,
+    expiry_date DATE
+  );
+
+  CREATE TABLE IF NOT EXISTS campaigns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT,
+    description TEXT,
+    discount_percent INTEGER,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
 `);
 
 // Migration: Add map_url and guide_phone to tours if they don't exist
@@ -220,23 +254,34 @@ async function startServer() {
   });
 
   // Auth Routes
-  app.post("/api/auth/send-otp", (req, res) => {
+  app.post("/api/auth/send-otp", async (req, res) => {
     const { email, password } = req.body;
     const code = Math.floor(100000 + Math.random() * 900000).toString();
     const expiresAt = new Date(Date.now() + 10 * 60000).toISOString(); // 10 mins
 
-    db.prepare("INSERT OR REPLACE INTO otps (email, code, password, expires_at) VALUES (?, ?, ?, ?)")
-      .run(email, code, password, expiresAt);
+    if (firestore) {
+      await firestore.collection("otps").doc(email).set({ code, password, expires_at: expiresAt });
+    } else {
+      db.prepare("INSERT OR REPLACE INTO otps (email, code, password, expires_at) VALUES (?, ?, ?, ?)")
+        .run(email, code, password, expiresAt);
+    }
     
-    console.log(`OTP for ${email}: ${code}`); // In a real app, send this via email
+    console.log(`OTP for ${email}: ${code}`);
     res.json({ success: true, message: "Təsdiq kodu göndərildi (Konsola baxın)", debugCode: code });
   });
 
-  app.post("/api/auth/verify-otp", (req, res) => {
+  app.post("/api/auth/verify-otp", async (req, res) => {
     const { email, code } = req.body;
-    const otpRecord = db.prepare("SELECT * FROM otps WHERE email = ? AND code = ?").get(email, code) as any;
+    let otpRecord: any;
 
-    if (!otpRecord) {
+    if (firestore) {
+      const doc = await firestore.collection("otps").doc(email).get();
+      otpRecord = doc.exists ? doc.data() : null;
+    } else {
+      otpRecord = db.prepare("SELECT * FROM otps WHERE email = ? AND code = ?").get(email, code);
+    }
+
+    if (!otpRecord || otpRecord.code !== code) {
       return res.status(400).json({ error: "Yanlış təsdiq kodu" });
     }
 
@@ -244,29 +289,51 @@ async function startServer() {
       return res.status(400).json({ error: "Təsdiq kodunun vaxtı bitib" });
     }
 
-    // Check if user exists
-    let user = db.prepare("SELECT * FROM users WHERE email = ?").get(email) as any;
-    if (!user) {
-      // Create new user
-      const name = email.split('@')[0];
-      db.prepare("INSERT INTO users (name, email, password) VALUES (?, ?, ?)")
-        .run(name, email, otpRecord.password);
-      user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+    let user: any;
+    if (firestore) {
+      const userQuery = await firestore.collection("users").where("email", "==", email).get();
+      if (userQuery.empty) {
+        const name = email.split('@')[0];
+        const newUser = { name, email, password: otpRecord.password, role: 'user', created_at: new Date().toISOString() };
+        const docRef = await firestore.collection("users").add(newUser);
+        user = { id: docRef.id, ...newUser };
+      } else {
+        const userDoc = userQuery.docs[0];
+        await userDoc.ref.update({ password: otpRecord.password });
+        user = { id: userDoc.id, ...userDoc.data() };
+      }
+      await firestore.collection("otps").doc(email).delete();
     } else {
-      // Update password if it changed? Or just log in.
-      db.prepare("UPDATE users SET password = ? WHERE id = ?").run(otpRecord.password, user.id);
-      user.password = otpRecord.password;
+      user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+      if (!user) {
+        const name = email.split('@')[0];
+        db.prepare("INSERT INTO users (name, email, password) VALUES (?, ?, ?)")
+          .run(name, email, otpRecord.password);
+        user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
+      } else {
+        db.prepare("UPDATE users SET password = ? WHERE id = ?").run(otpRecord.password, user.id);
+        user.password = otpRecord.password;
+      }
+      db.prepare("DELETE FROM otps WHERE email = ?").run(email);
     }
-
-    // Clear OTP
-    db.prepare("DELETE FROM otps WHERE email = ?").run(email);
 
     res.json(user);
   });
 
-  app.post("/api/login", (req, res) => {
+  app.post("/api/login", async (req, res) => {
     const { email, password } = req.body;
-    const user = db.prepare("SELECT * FROM users WHERE email = ? AND password = ?").get(email, password);
+    let user: any;
+
+    if (firestore) {
+      const userQuery = await firestore.collection("users").where("email", "==", email).where("password", "==", password).get();
+      if (!userQuery.empty) {
+        const userDoc = userQuery.docs[0];
+        user = { id: userDoc.id, ...userDoc.data() };
+      }
+    } else {
+      user = db.prepare("SELECT * FROM users WHERE email = ? AND password = ?").get(email, password);
+    }
+
     if (user) {
       res.json(user);
     } else {
@@ -274,129 +341,381 @@ async function startServer() {
     }
   });
 
-  app.get("/api/user/:id", (req, res) => {
-    const user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+  app.get("/api/user/:id", async (req, res) => {
+    let user: any;
+    if (firestore) {
+      const doc = await firestore.collection("users").doc(req.params.id).get();
+      user = doc.exists ? { id: doc.id, ...doc.data() } : null;
+    } else {
+      user = db.prepare("SELECT * FROM users WHERE id = ?").get(req.params.id);
+    }
     res.json(user);
   });
 
-  app.post("/api/user/:id/health", (req, res) => {
+  app.post("/api/user/:id/health", async (req, res) => {
     const { weight, height, age, health_issues, goals } = req.body;
-    db.prepare("UPDATE users SET weight = ?, height = ?, age = ?, health_issues = ?, goals = ? WHERE id = ?")
-      .run(weight, height, age, health_issues, goals, req.params.id);
-    res.json({ success: true });
-  });
-
-  app.get("/api/activities/:userId", (req, res) => {
-    const activities = db.prepare("SELECT * FROM activities WHERE user_id = ? ORDER BY date DESC LIMIT 7").all(req.params.userId);
-    res.json(activities);
-  });
-
-  app.post("/api/activities", (req, res) => {
-    const { userId, steps, distance, calories, elevation } = req.body;
-    const today = new Date().toISOString().split('T')[0];
-    
-    const existing = db.prepare("SELECT id FROM activities WHERE user_id = ? AND date = ?").get(userId, today) as { id: number } | undefined;
-    
-    if (existing) {
-      db.prepare("UPDATE activities SET steps = steps + ?, distance = distance + ?, calories = calories + ?, elevation = elevation + ? WHERE id = ?")
-        .run(steps, distance, calories, elevation, existing.id);
+    if (firestore) {
+      await firestore.collection("users").doc(req.params.id).update({ weight, height, age, health_issues, goals });
     } else {
-      db.prepare("INSERT INTO activities (user_id, steps, distance, calories, elevation, date) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(userId, steps, distance, calories, elevation, today);
+      db.prepare("UPDATE users SET weight = ?, height = ?, age = ?, health_issues = ?, goals = ? WHERE id = ?")
+        .run(weight, height, age, health_issues, goals, req.params.id);
     }
     res.json({ success: true });
   });
 
-  app.get("/api/tours", (req, res) => {
-    const tours = db.prepare("SELECT * FROM tours ORDER BY date ASC").all();
+  app.get("/api/activities/:userId", async (req, res) => {
+    let activities: any[];
+    if (firestore) {
+      const snapshot = await firestore.collection("activities")
+        .where("user_id", "==", req.params.userId)
+        .orderBy("date", "desc")
+        .limit(7)
+        .get();
+      activities = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    } else {
+      activities = db.prepare("SELECT * FROM activities WHERE user_id = ? ORDER BY date DESC LIMIT 7").all(req.params.userId);
+    }
+    res.json(activities);
+  });
+
+  app.post("/api/activities", async (req, res) => {
+    const { userId, steps, distance, calories, elevation } = req.body;
+    const today = new Date().toISOString().split('T')[0];
+    
+    if (firestore) {
+      const query = await firestore.collection("activities")
+        .where("user_id", "==", userId)
+        .where("date", "==", today)
+        .get();
+      
+      if (!query.empty) {
+        const doc = query.docs[0];
+        const data = doc.data();
+        await doc.ref.update({
+          steps: (data.steps || 0) + steps,
+          distance: (data.distance || 0) + distance,
+          calories: (data.calories || 0) + calories,
+          elevation: (data.elevation || 0) + elevation
+        });
+      } else {
+        await firestore.collection("activities").add({
+          user_id: userId,
+          steps,
+          distance,
+          calories,
+          elevation,
+          date: today
+        });
+      }
+    } else {
+      const existing = db.prepare("SELECT id FROM activities WHERE user_id = ? AND date = ?").get(userId, today) as { id: number } | undefined;
+      if (existing) {
+        db.prepare("UPDATE activities SET steps = steps + ?, distance = distance + ?, calories = calories + ?, elevation = elevation + ? WHERE id = ?")
+          .run(steps, distance, calories, elevation, existing.id);
+      } else {
+        db.prepare("INSERT INTO activities (user_id, steps, distance, calories, elevation, date) VALUES (?, ?, ?, ?, ?, ?)")
+          .run(userId, steps, distance, calories, elevation, today);
+      }
+    }
+    res.json({ success: true });
+  });
+
+  app.get("/api/tours", async (req, res) => {
+    let tours: any[];
+    if (firestore) {
+      const snapshot = await firestore.collection("tours").orderBy("date", "asc").get();
+      tours = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    } else {
+      tours = db.prepare("SELECT * FROM tours ORDER BY date ASC").all();
+    }
     res.json(tours);
   });
 
-  app.post("/api/admin/tours", (req, res) => {
-    const { title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url } = req.body;
-    db.prepare(`
-      INSERT INTO tours (title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url);
+  app.post("/api/admin/tours", async (req, res) => {
+    const data = req.body;
+    if (firestore) {
+      await firestore.collection("tours").add(data);
+    } else {
+      const { title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url } = data;
+      db.prepare(`
+        INSERT INTO tours (title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url);
+    }
     res.json({ success: true });
   });
 
-  app.post("/api/admin/tours/:id", (req, res) => {
-    const { title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url } = req.body;
-    db.prepare(`
-      UPDATE tours 
-      SET title = ?, location = ?, difficulty = ?, price = ?, max_participants = ?, 
-          equipment = ?, weather_preview = ?, guide_info = ?, guide_phone = ?, date = ?, image_url = ?, map_url = ?
-      WHERE id = ?
-    `).run(title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url, req.params.id);
+  app.post("/api/admin/tours/:id", async (req, res) => {
+    const data = req.body;
+    if (firestore) {
+      await firestore.collection("tours").doc(req.params.id).update(data);
+    } else {
+      const { title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url } = data;
+      db.prepare(`
+        UPDATE tours 
+        SET title = ?, location = ?, difficulty = ?, price = ?, max_participants = ?, 
+            equipment = ?, weather_preview = ?, guide_info = ?, guide_phone = ?, date = ?, image_url = ?, map_url = ?
+        WHERE id = ?
+      `).run(title, location, difficulty, price, max_participants, equipment, weather_preview, guide_info, guide_phone, date, image_url, map_url, req.params.id);
+    }
     res.json({ success: true });
   });
 
-  app.get("/api/competitions", (req, res) => {
-    const comps = db.prepare("SELECT * FROM competitions ORDER BY date ASC").all();
+  app.get("/api/competitions", async (req, res) => {
+    let comps: any[];
+    if (firestore) {
+      const snapshot = await firestore.collection("competitions").orderBy("date", "asc").get();
+      comps = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    } else {
+      comps = db.prepare("SELECT * FROM competitions ORDER BY date ASC").all();
+    }
     res.json(comps);
   });
 
-  app.post("/api/admin/competitions", (req, res) => {
-    const { title, description, date, location, prize, image_url } = req.body;
-    db.prepare(`
-      INSERT INTO competitions (title, description, date, location, prize, image_url)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(title, description, date, location, prize, image_url);
+  app.post("/api/admin/competitions", async (req, res) => {
+    const data = req.body;
+    if (firestore) {
+      await firestore.collection("competitions").add(data);
+    } else {
+      const { title, description, date, location, prize, image_url } = data;
+      db.prepare(`
+        INSERT INTO competitions (title, description, date, location, prize, image_url)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(title, description, date, location, prize, image_url);
+    }
     res.json({ success: true });
   });
 
-  app.get("/api/premium-plans", (req, res) => {
-    const plans = db.prepare("SELECT * FROM premium_plans ORDER BY created_at DESC").all();
+  app.get("/api/premium-plans", async (req, res) => {
+    let plans: any[];
+    if (firestore) {
+      const snapshot = await firestore.collection("premium_plans").orderBy("created_at", "desc").get();
+      plans = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    } else {
+      plans = db.prepare("SELECT * FROM premium_plans ORDER BY created_at DESC").all();
+    }
     res.json(plans);
   });
 
-  app.post("/api/admin/premium-plans", (req, res) => {
-    const { title, description, price, image_url, file_url } = req.body;
-    db.prepare(`
-      INSERT INTO premium_plans (title, description, price, image_url, file_url)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(title, description, price, image_url, file_url);
+  app.post("/api/admin/premium-plans", async (req, res) => {
+    const data = req.body;
+    if (firestore) {
+      await firestore.collection("premium_plans").add({ ...data, created_at: new Date().toISOString() });
+    } else {
+      const { title, description, price, image_url, file_url } = data;
+      db.prepare(`
+        INSERT INTO premium_plans (title, description, price, image_url, file_url)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(title, description, price, image_url, file_url);
+    }
     res.json({ success: true });
   });
 
-  app.delete("/api/admin/tours/:id", (req, res) => {
-    db.prepare("DELETE FROM tours WHERE id = ?").run(req.params.id);
+  app.delete("/api/admin/tours/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("tours").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM tours WHERE id = ?").run(req.params.id);
+    }
     res.json({ success: true });
   });
 
-  app.delete("/api/admin/competitions/:id", (req, res) => {
-    db.prepare("DELETE FROM competitions WHERE id = ?").run(req.params.id);
+  app.delete("/api/admin/competitions/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("competitions").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM competitions WHERE id = ?").run(req.params.id);
+    }
     res.json({ success: true });
   });
 
-  app.delete("/api/admin/premium-plans/:id", (req, res) => {
-    db.prepare("DELETE FROM premium_plans WHERE id = ?").run(req.params.id);
+  app.delete("/api/admin/premium-plans/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("premium_plans").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM premium_plans WHERE id = ?").run(req.params.id);
+    }
     res.json({ success: true });
   });
 
-  app.post("/api/bookings", (req, res) => {
+  app.post("/api/bookings", async (req, res) => {
     const { userId, tour_id } = req.body;
-    db.prepare("INSERT INTO bookings (user_id, tour_id) VALUES (?, ?)").run(userId, tour_id);
-    db.prepare("UPDATE tours SET current_participants = current_participants + 1 WHERE id = ?").run(tour_id);
+    if (firestore) {
+      await firestore.collection("bookings").add({ user_id: userId, tour_id, status: 'pending', created_at: new Date().toISOString() });
+      const tourRef = firestore.collection("tours").doc(tour_id);
+      const tourDoc = await tourRef.get();
+      if (tourDoc.exists) {
+        await tourRef.update({ current_participants: (tourDoc.data()?.current_participants || 0) + 1 });
+      }
+    } else {
+      db.prepare("INSERT INTO bookings (user_id, tour_id) VALUES (?, ?)").run(userId, tour_id);
+      db.prepare("UPDATE tours SET current_participants = current_participants + 1 WHERE id = ?").run(tour_id);
+    }
     res.json({ success: true });
   });
 
-  app.get("/api/bookings/:userId", (req, res) => {
-    const bookings = db.prepare("SELECT tour_id FROM bookings WHERE user_id = ?").all(req.params.userId);
+  app.get("/api/bookings/:userId", async (req, res) => {
+    let bookings: any[];
+    if (firestore) {
+      const snapshot = await firestore.collection("bookings").where("user_id", "==", req.params.userId).get();
+      const tourIds = snapshot.docs.map(doc => doc.data().tour_id);
+      if (tourIds.length === 0) return res.json([]);
+      
+      const toursSnapshot = await firestore.collection("tours").get();
+      bookings = toursSnapshot.docs
+        .filter(doc => tourIds.includes(doc.id))
+        .map(doc => ({ id: doc.id, ...doc.data() }));
+    } else {
+      bookings = db.prepare(`
+        SELECT t.* FROM tours t
+        JOIN bookings b ON t.id = b.tour_id
+        WHERE b.user_id = ?
+      `).all(req.params.userId);
+    }
     res.json(bookings);
   });
 
-  app.get("/api/leaderboard", (req, res) => {
-    const leaderboard = db.prepare(`
-      SELECT u.name, SUM(a.distance) as total_distance, SUM(a.calories) as total_calories
-      FROM users u
-      JOIN activities a ON u.id = a.user_id
-      GROUP BY u.id
-      ORDER BY total_distance DESC
-      LIMIT 10
-    `).all();
-    res.json(leaderboard);
+  // Training Plans
+  app.get("/api/training-plans/:userId", async (req, res) => {
+    if (firestore) {
+      const snapshot = await firestore.collection("training_plans").where("user_id", "==", req.params.userId).get();
+      res.json(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    } else {
+      const plans = db.prepare("SELECT * FROM training_plans WHERE user_id = ?").all(req.params.userId);
+      res.json(plans.map((p: any) => ({ ...p, exercises: JSON.parse(p.exercises) })));
+    }
+  });
+
+  app.post("/api/training-plans", async (req, res) => {
+    const { userId, title, description, level, exercises } = req.body;
+    if (firestore) {
+      await firestore.collection("training_plans").add({ user_id: userId, title, description, level, exercises, created_at: new Date().toISOString() });
+    } else {
+      db.prepare("INSERT INTO training_plans (user_id, title, description, level, exercises) VALUES (?, ?, ?, ?, ?)")
+        .run(userId, title, description, level, JSON.stringify(exercises));
+    }
+    res.json({ success: true });
+  });
+
+  app.get("/api/leaderboard", async (req, res) => {
+    if (firestore) {
+      try {
+        const usersSnapshot = await firestore.collection("users").get();
+        const activitiesSnapshot = await firestore.collection("activities").get();
+        
+        const leaderboard = usersSnapshot.docs.map(userDoc => {
+          const userData = userDoc.data();
+          const userActivities = activitiesSnapshot.docs.filter(a => a.data().user_id === userDoc.id);
+          const total_distance = userActivities.reduce((sum, a) => sum + (a.data().distance || 0), 0);
+          const total_calories = userActivities.reduce((sum, a) => sum + (a.data().calories || 0), 0);
+          return { name: userData.name, total_distance, total_calories };
+        }).sort((a, b) => b.total_distance - a.total_distance).slice(0, 10);
+        
+        res.json(leaderboard);
+      } catch (error) {
+        res.status(500).json({ error: "Leaderboard fetch failed" });
+      }
+    } else {
+      const leaderboard = db.prepare(`
+        SELECT u.name, SUM(a.distance) as total_distance, SUM(a.calories) as total_calories
+        FROM users u
+        JOIN activities a ON u.id = a.user_id
+        GROUP BY u.id
+        ORDER BY total_distance DESC
+        LIMIT 10
+      `).all();
+      res.json(leaderboard);
+    }
+  });
+
+  // Admin User Management
+  app.get("/api/admin/users", async (req, res) => {
+    if (firestore) {
+      const snapshot = await firestore.collection("users").get();
+      res.json(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    } else {
+      res.json(db.prepare("SELECT * FROM users").all());
+    }
+  });
+
+  app.post("/api/admin/users/:id", async (req, res) => {
+    const { name, email, role, is_premium } = req.body;
+    if (firestore) {
+      await firestore.collection("users").doc(req.params.id).update({ name, email, role, is_premium });
+    } else {
+      db.prepare("UPDATE users SET name = ?, email = ?, role = ?, is_premium = ? WHERE id = ?")
+        .run(name, email, role, is_premium, req.params.id);
+    }
+    res.json({ success: true });
+  });
+
+  app.delete("/api/admin/users/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("users").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM users WHERE id = ?").run(req.params.id);
+    }
+    res.json({ success: true });
+  });
+
+  // Promo Codes
+  app.get("/api/admin/promo-codes", async (req, res) => {
+    if (firestore) {
+      const snapshot = await firestore.collection("promo_codes").get();
+      res.json(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    } else {
+      res.json(db.prepare("SELECT * FROM promo_codes").all());
+    }
+  });
+
+  app.post("/api/admin/promo-codes", async (req, res) => {
+    const { code, discount_percent, expiry_date } = req.body;
+    if (firestore) {
+      await firestore.collection("promo_codes").add({ code, discount_percent, expiry_date });
+    } else {
+      db.prepare("INSERT INTO promo_codes (code, discount_percent, expiry_date) VALUES (?, ?, ?)")
+        .run(code, discount_percent, expiry_date);
+    }
+    res.json({ success: true });
+  });
+
+  app.delete("/api/admin/promo-codes/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("promo_codes").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM promo_codes WHERE id = ?").run(req.params.id);
+    }
+    res.json({ success: true });
+  });
+
+  // Campaigns
+  app.get("/api/admin/campaigns", async (req, res) => {
+    if (firestore) {
+      const snapshot = await firestore.collection("campaigns").get();
+      res.json(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+    } else {
+      res.json(db.prepare("SELECT * FROM campaigns").all());
+    }
+  });
+
+  app.post("/api/admin/campaigns", async (req, res) => {
+    const { title, description, discount_percent } = req.body;
+    if (firestore) {
+      await firestore.collection("campaigns").add({ title, description, discount_percent, created_at: new Date().toISOString() });
+    } else {
+      db.prepare("INSERT INTO campaigns (title, description, discount_percent) VALUES (?, ?, ?)")
+        .run(title, description, discount_percent);
+    }
+    res.json({ success: true });
+  });
+
+  app.delete("/api/admin/campaigns/:id", async (req, res) => {
+    if (firestore) {
+      await firestore.collection("campaigns").doc(req.params.id).delete();
+    } else {
+      db.prepare("DELETE FROM campaigns WHERE id = ?").run(req.params.id);
+    }
+    res.json({ success: true });
   });
 
   // Vite middleware for development

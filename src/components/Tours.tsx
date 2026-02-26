@@ -7,7 +7,7 @@ import { motion, AnimatePresence } from 'motion/react';
 export const Tours: React.FC<{ user: User }> = ({ user }) => {
   const [tours, setTours] = useState<Tour[]>([]);
   const [selectedTour, setSelectedTour] = useState<Tour | null>(null);
-  const [userBookings, setUserBookings] = useState<number[]>([]);
+  const [userBookings, setUserBookings] = useState<(number | string)[]>([]);
   const [showSafetyHub, setShowSafetyHub] = useState<Tour | null>(null);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
 

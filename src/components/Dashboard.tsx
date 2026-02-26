@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Footprints, MapPin, Flame, TrendingUp } from 'lucide-react';
+import { Footprints, MapPin, Flame, TrendingUp, Calendar } from 'lucide-react';
 import { api } from '../services/api';
-import { Activity, User } from '../types';
+import { Activity, User, Tour } from '../types';
 import { ANIMAL_MILESTONES } from '../constants';
 
 export const Dashboard: React.FC<{ user: User }> = ({ user }) => {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [totalDistance, setTotalDistance] = useState(0);
+  const [bookings, setBookings] = useState<Tour[]>([]);
 
   useEffect(() => {
     api.getActivities(user.id).then(data => {
@@ -15,6 +16,7 @@ export const Dashboard: React.FC<{ user: User }> = ({ user }) => {
       const total = data.reduce((acc, curr) => acc + curr.distance, 0);
       setTotalDistance(total);
     });
+    api.getUserBookings(user.id).then(setBookings);
   }, [user.id]);
 
   const currentMilestone = [...ANIMAL_MILESTONES].reverse().find(m => totalDistance >= m.distance) || ANIMAL_MILESTONES[0];
@@ -32,15 +34,6 @@ export const Dashboard: React.FC<{ user: User }> = ({ user }) => {
           src="https://images.unsplash.com/photo-1542332213-9b5a5a3fad35?auto=format&fit=crop&q=80&w=2000" 
           alt="Azerbaijan Nature" 
           className="w-full h-full object-cover blur-xl scale-110 opacity-30"
-        />
-      </div>
-
-      {/* Decorative Mountain Sketch Background */}
-      <div className="fixed inset-0 -z-10 flex items-center justify-center pointer-events-none opacity-20">
-        <img 
-          src="https://picsum.photos/seed/mountain-sketch/1200/800" 
-          alt="Mountain Sketch" 
-          className="max-w-4xl w-full h-auto object-contain"
         />
       </div>
 
@@ -141,6 +134,25 @@ export const Dashboard: React.FC<{ user: User }> = ({ user }) => {
               <RegionCard img="https://picsum.photos/seed/guba/400/300" name="Quba" />
             </div>
           </section>
+
+          {bookings.length > 0 && (
+            <section className="bg-white/40 backdrop-blur-xl p-8 rounded-[3rem] shadow-xl border border-white/40">
+              <h2 className="font-serif text-2xl font-bold mb-6 text-gray-900 flex items-center gap-2">
+                <Calendar className="text-nature-green" /> Rezervasiyalarım
+              </h2>
+              <div className="space-y-4">
+                {bookings.map((tour) => (
+                  <div key={tour.id} className="bg-white/60 p-4 rounded-2xl border border-white/20 flex justify-between items-center">
+                    <div>
+                      <div className="font-bold text-sm">{tour.title}</div>
+                      <div className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">{new Date(tour.date).toLocaleDateString()}</div>
+                    </div>
+                    <div className="text-nature-green font-bold text-xs">{tour.location}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

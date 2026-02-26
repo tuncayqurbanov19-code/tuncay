@@ -67,11 +67,6 @@ export const Login: React.FC<LoginProps> = ({ onLogin }) => {
         className="bg-white/90 backdrop-blur-xl p-8 rounded-[2rem] shadow-2xl w-full max-w-md relative z-10"
       >
         <div className="text-center mb-8">
-          <img 
-            src="https://picsum.photos/seed/mountain-sketch/200/200" 
-            alt="Logo" 
-            className="w-32 h-32 mx-auto mb-2 object-contain mix-blend-multiply opacity-70"
-          />
           <h1 className="font-serif text-4xl font-bold text-nature-green">ıdmancım.az</h1>
           <p className="text-gray-500 mt-2">
             {step === 'login' ? 'Xoş gəlmisiniz! Hesabınıza giriş edin.' : 'Təsdiq kodu göndərildi.'}

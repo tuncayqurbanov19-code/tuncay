@@ -74,11 +74,6 @@ export default function App() {
           transition={{ duration: 2, repeat: Infinity }}
           className="flex flex-col items-center gap-6"
         >
-          <img 
-            src="https://picsum.photos/seed/mountain-sketch/300/300" 
-            alt="Logo" 
-            className="w-32 h-32 object-contain invert"
-          />
           <div className="text-white text-4xl font-serif font-bold">
             ıdmancım.az
           </div>
@@ -98,7 +93,7 @@ export default function App() {
       case 'competitions': return <Competitions />;
       case 'premium': return <PremiumPlans user={user} />;
       case 'community': return <Community />;
-      case 'profile': return <Profile user={user} onUpdate={fetchUser} setActiveTab={setActiveTab} />;
+      case 'profile': return <Profile user={user} onUpdate={fetchUser} onLogout={handleLogout} setActiveTab={setActiveTab} />;
       case 'admin': return <AdminDashboard onLogout={handleLogout} />;
       default: return <Dashboard user={user} />;
     }

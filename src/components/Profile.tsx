@@ -6,10 +6,11 @@ import { api } from '../services/api';
 interface ProfileProps {
   user: User;
   onUpdate: () => void;
+  onLogout: () => void;
   setActiveTab: (tab: string) => void;
 }
 
-export const Profile: React.FC<ProfileProps> = ({ user, onUpdate, setActiveTab }) => {
+export const Profile: React.FC<ProfileProps> = ({ user, onUpdate, onLogout, setActiveTab }) => {
   const [formData, setFormData] = useState({
     name: user.name,
     weight: user.weight,
@@ -137,7 +138,10 @@ export const Profile: React.FC<ProfileProps> = ({ user, onUpdate, setActiveTab }
       </form>
 
       <div className="flex gap-4">
-        <button className="flex-1 bg-white p-4 rounded-2xl border border-gray-100 flex items-center justify-center gap-2 font-bold text-gray-500 hover:bg-gray-50 transition-colors">
+        <button 
+          onClick={onLogout}
+          className="flex-1 bg-white p-4 rounded-2xl border border-gray-100 flex items-center justify-center gap-2 font-bold text-gray-500 hover:bg-gray-50 transition-colors"
+        >
           <LogOut size={20} />
           Çıxış Et
         </button>

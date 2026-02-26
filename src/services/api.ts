@@ -3,20 +3,20 @@ import { User, Activity, Tour, LeaderboardEntry, Competition, PremiumPlan } from
 const API_BASE = "/api";
 
 export const api = {
-  getUser: (id: number): Promise<User> => 
+  getUser: (id: number | string): Promise<User> => 
     fetch(`${API_BASE}/user/${id}`).then(res => res.json()),
   
-  updateHealth: (id: number, data: Partial<User>) =>
+  updateHealth: (id: number | string, data: Partial<User>) =>
     fetch(`${API_BASE}/user/${id}/health`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  getActivities: (userId: number): Promise<Activity[]> =>
+  getActivities: (userId: number | string): Promise<Activity[]> =>
     fetch(`${API_BASE}/activities/${userId}`).then(res => res.json()),
 
-  logActivity: (data: { userId: number; steps: number; distance: number; calories: number; elevation: number }) =>
+  logActivity: (data: { userId: number | string; steps: number; distance: number; calories: number; elevation: number }) =>
     fetch(`${API_BASE}/activities`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -26,14 +26,14 @@ export const api = {
   getTours: (): Promise<Tour[]> =>
     fetch(`${API_BASE}/tours`).then(res => res.json()),
 
-  bookTour: (userId: number, tourId: number) =>
+  bookTour: (userId: number | string, tourId: number | string) =>
     fetch(`${API_BASE}/bookings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ userId, tour_id: tourId })
     }).then(res => res.json()),
 
-  getUserBookings: (userId: number): Promise<any[]> =>
+  getUserBookings: (userId: number | string): Promise<any[]> =>
     fetch(`${API_BASE}/bookings/${userId}`).then(res => res.json()),
 
   getCompetitions: (): Promise<Competition[]> =>
@@ -90,36 +90,36 @@ export const api = {
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  adminDeleteTour: (id: number) =>
+  adminDeleteTour: (id: number | string) =>
     fetch(`${API_BASE}/admin/tours/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
-  adminDeleteCompetition: (id: number) =>
+  adminDeleteCompetition: (id: number | string) =>
     fetch(`${API_BASE}/admin/competitions/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
-  adminDeletePremiumPlan: (id: number) =>
+  adminDeletePremiumPlan: (id: number | string) =>
     fetch(`${API_BASE}/admin/premium-plans/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
   adminGetUsers: (): Promise<User[]> =>
     fetch(`${API_BASE}/admin/users`).then(res => res.json()),
 
-  adminUpdateUser: (id: number, data: any) =>
+  adminUpdateUser: (id: number | string, data: any) =>
     fetch(`${API_BASE}/admin/users/${id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  adminDeleteUser: (id: number) =>
+  adminDeleteUser: (id: number | string) =>
     fetch(`${API_BASE}/admin/users/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
-  adminUpdateTour: (id: number, data: any) =>
+  adminUpdateTour: (id: number | string, data: any) =>
     fetch(`${API_BASE}/admin/tours/${id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  adminUpdateCompetition: (id: number, data: any) =>
+  adminUpdateCompetition: (id: number | string, data: any) =>
     fetch(`${API_BASE}/admin/competitions/${id}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -136,7 +136,7 @@ export const api = {
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  adminDeletePromoCode: (id: number) =>
+  adminDeletePromoCode: (id: number | string) =>
     fetch(`${API_BASE}/admin/promo-codes/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
   adminGetCampaigns: () =>
@@ -149,7 +149,7 @@ export const api = {
       body: JSON.stringify(data)
     }).then(res => res.json()),
 
-  adminDeleteCampaign: (id: number) =>
+  adminDeleteCampaign: (id: number | string) =>
     fetch(`${API_BASE}/admin/campaigns/${id}`, { method: 'DELETE' }).then(res => res.json()),
 
   uploadFile: (file: File): Promise<{ url: string }> => {
@@ -163,4 +163,14 @@ export const api = {
 
   getLeaderboard: (): Promise<LeaderboardEntry[]> =>
     fetch(`${API_BASE}/leaderboard`).then(res => res.json()),
+
+  getTrainingPlans: (userId: number | string): Promise<any[]> =>
+    fetch(`${API_BASE}/training-plans/${userId}`).then(res => res.json()),
+
+  saveTrainingPlan: (data: any) =>
+    fetch(`${API_BASE}/training-plans`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    }).then(res => res.json()),
 };

@@ -1,5 +1,5 @@
 export interface User {
-  id: number;
+  id: number | string;
   name: string;
   email: string;
   password?: string;
@@ -14,7 +14,7 @@ export interface User {
 }
 
 export interface Competition {
-  id: number;
+  id: number | string;
   title: string;
   description: string;
   date: string;
@@ -24,7 +24,7 @@ export interface Competition {
 }
 
 export interface PremiumPlan {
-  id: number;
+  id: number | string;
   title: string;
   description: string;
   price: number;
@@ -33,8 +33,8 @@ export interface PremiumPlan {
 }
 
 export interface Activity {
-  id: number;
-  user_id: number;
+  id: number | string;
+  user_id: number | string;
   steps: number;
   distance: number;
   calories: number;
@@ -43,7 +43,7 @@ export interface Activity {
 }
 
 export interface Tour {
-  id: number;
+  id: number | string;
   title: string;
   location: string;
   difficulty: 'Kolay' | 'Orta' | 'Zor';

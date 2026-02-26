@@ -9,7 +9,7 @@ import {
 import { api } from '../services/api';
 import { Tour, Competition, PremiumPlan, User } from '../types';
 
-type AdminTab = 'dashboard' | 'tours' | 'competitions' | 'users' | 'pricing';
+type AdminTab = 'dashboard' | 'tours' | 'competitions' | 'users' | 'pricing' | 'plans';
 
 export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout }) => {
 // ... existing state ...
@@ -35,6 +35,10 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
 
   const [compData, setCompData] = useState({
     title: '', description: '', date: '', location: '', prize: '', image_url: ''
+  });
+
+  const [planData, setPlanData] = useState({
+    title: '', description: '', price: '', image_url: '', file_url: ''
   });
 
   const [promoData, setPromoData] = useState({ code: '', discount_percent: '', expiry_date: '' });
@@ -103,6 +107,17 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
     alert(editingItem ? 'Yarış yeniləndi!' : 'Yarış əlavə edildi!');
   };
 
+  const handleAddOrUpdatePlan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    // Note: Update not implemented in API for plans yet, but we can add it or just support Add for now
+    await api.adminAddPremiumPlan(planData);
+    setLoading(false);
+    resetForms();
+    fetchData();
+    alert('Plan əlavə edildi!');
+  };
+
   const handleAddPromo = async (e: React.FormEvent) => {
     e.preventDefault();
     await api.adminAddPromoCode(promoData);
@@ -130,7 +145,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
     });
   };
 
-  const handleDelete = async (type: string, id: number) => {
+  const handleDelete = async (type: string, id: number | string) => {
     if (!confirm('Silmək istədiyinizə əminsiniz?')) return;
     
     if (type === 'tour') await api.adminDeleteTour(id);
@@ -138,6 +153,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
     else if (type === 'user') await api.adminDeleteUser(id);
     else if (type === 'promo') await api.adminDeletePromoCode(id);
     else if (type === 'campaign') await api.adminDeleteCampaign(id);
+    else if (type === 'plan') await api.adminDeletePremiumPlan(id);
     
     fetchData();
   };
@@ -161,7 +177,6 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
       <aside className="w-64 bg-white border-r border-gray-200 hidden md:flex flex-col fixed h-full">
         <div className="p-6 border-b border-gray-100">
           <div className="flex items-center gap-3 font-serif text-xl font-bold text-nature-green">
-            <img src="https://picsum.photos/seed/mountain-sketch/100/100" className="w-8 h-8 object-contain mix-blend-multiply" alt="Logo" />
             Admin Panel
           </div>
         </div>
@@ -171,6 +186,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
           <SidebarLink active={activeTab === 'tours'} onClick={() => setActiveTab('tours')} icon={Map} label="Turlar" />
           <SidebarLink active={activeTab === 'competitions'} onClick={() => setActiveTab('competitions')} icon={Trophy} label="Yarışlar" />
           <SidebarLink active={activeTab === 'users'} onClick={() => setActiveTab('users')} icon={Users} label="İstifadəçilər" />
+          <SidebarLink active={activeTab === 'plans'} onClick={() => setActiveTab('plans')} icon={Dumbbell} label="İdman Planları" />
           <SidebarLink active={activeTab === 'pricing'} onClick={() => setActiveTab('pricing')} icon={Tag} label="Qiymət & Kampaniya" />
         </nav>
 
@@ -215,6 +231,7 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
                 <StatCard label="Ümumi İstifadəçi" value={items.users.length} icon={Users} color="bg-blue-500" />
                 <StatCard label="Aktiv Turlar" value={items.tours.length} icon={Map} color="bg-nature-green" />
                 <StatCard label="Yarışlar" value={items.competitions.length} icon={Trophy} color="bg-orange-500" />
+                <StatCard label="Planlar" value={items.plans.length} icon={Dumbbell} color="bg-purple-500" />
                 <StatCard label="Kampaniyalar" value={items.campaigns.length} icon={Percent} color="bg-energy-red" />
               </div>
             )}
@@ -412,6 +429,44 @@ export const AdminDashboard: React.FC<{ onLogout: () => void }> = ({ onLogout })
                     </div>
                   )}
                 </AnimatePresence>
+              </div>
+            )}
+
+            {activeTab === 'plans' && (
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                <div className="lg:col-span-2 space-y-6">
+                  <div className="bg-white p-6 rounded-3xl shadow-sm border border-gray-100">
+                    <h3 className="font-bold mb-6 flex items-center gap-2">
+                      <Plus size={18} /> Yeni İdman Planı Əlavə Et
+                    </h3>
+                    <form onSubmit={handleAddOrUpdatePlan} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <Input label="Plan Adı" value={planData.title} onChange={v => setPlanData({...planData, title: v})} />
+                      <Input label="Qiymət" type="number" value={planData.price} onChange={v => setPlanData({...planData, price: v})} />
+                      <FileUpload label="Plan Şəkli" value={planData.image_url} onChange={v => setPlanData({...planData, image_url: v})} />
+                      <Input label="Fayl URL (PDF/Video)" value={planData.file_url} onChange={v => setPlanData({...planData, file_url: v})} />
+                      <div className="md:col-span-2">
+                        <TextArea label="Təsvir" value={planData.description} onChange={v => setPlanData({...planData, description: v})} />
+                      </div>
+                      <div className="md:col-span-2">
+                        <button className="w-full bg-nature-green text-white py-3 rounded-xl font-bold hover:bg-nature-green/90 transition-all">
+                          {loading ? <Loader2 className="animate-spin mx-auto" /> : 'Əlavə Et'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+                <div className="space-y-4">
+                  <h3 className="font-bold">Mövcud Planlar</h3>
+                  {items.plans.map(plan => (
+                    <AdminListItem 
+                      key={plan.id} 
+                      title={plan.title} 
+                      subtitle={`${plan.price} AZN`}
+                      onEdit={() => alert('Redaktə tezliklə aktiv olacaq')}
+                      onDelete={() => handleDelete('plan', plan.id)}
+                    />
+                  ))}
+                </div>
               </div>
             )}
 
